@@ -5,11 +5,24 @@
 // @description  A small DeepSeek window with the question context and the test material.
 // @match        *://lms.at/*
 // @match        *://*.lms.at/*
+// @grant        GM_xmlhttpRequest
+// @connect      api.deepseek.com
 // @run-at       document-idle
 // ==/UserScript==
 
 (function () {
   'use strict';
+
+  const API_KEY = '';
+  const MODEL = 'deepseek-flash';
+  const API_URL = 'https://api.deepseek.com/chat/completions';
+  const HISTORY_LIMIT = 20;
+  const SYSTEM_PROMPT = [
+    'You are a focused study assistant inside LMS.at.',
+    'Each request includes the question context and the test material the student pasted.',
+    'Answer only the question asked. Prefer the material over general knowledge, be direct and concise, and answer in the language of the question.',
+    'Do not repeat the material back. If it does not cover something, say so briefly and then answer from general knowledge.',
+  ].join(' ');
 
   const HOST_ID = 'lms-ai-window';
 
@@ -139,6 +152,9 @@
         background: #fdecec;
         color: #a11;
       }
+      .msg.pending {
+        color: #888;
+      }
       .ask {
         display: flex;
         gap: 8px;
@@ -172,6 +188,7 @@
       <div class="head">
         <span class="name">AI</span>
         <span class="spacer"></span>
+        <button id="clear" type="button" title="Clear the conversation">Clear</button>
         <button id="toggle" type="button" title="Minimize" aria-label="Minimize">&ndash;</button>
       </div>
       <div class="body">
@@ -191,6 +208,141 @@
       </div>
     </div>
   `;
+
+  const log = root.getElementById('log');
+  const context = root.getElementById('context');
+  const material = root.getElementById('material');
+  const question = root.getElementById('question');
+  const send = root.getElementById('send');
+
+  const history = [];
+  let busy = false;
+
+  function append(kind, text) {
+    const line = document.createElement('div');
+    line.className = 'msg ' + kind;
+    line.textContent = text;
+    log.appendChild(line);
+    log.scrollTop = log.scrollHeight;
+    return line;
+  }
+
+  function setBusy(value) {
+    busy = value;
+    send.disabled = value;
+    send.textContent = value ? '...' : 'Send';
+  }
+
+  function buildInput(text) {
+    return [
+      '## Question context',
+      context.value.trim() || '(none)',
+      '',
+      '## Test material',
+      material.value.trim() || '(none)',
+      '',
+      '## Question',
+      text,
+    ].join('\n');
+  }
+
+  function request(text, done, fail) {
+    GM_xmlhttpRequest({
+      method: 'POST',
+      url: API_URL,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer ' + API_KEY.trim(),
+      },
+      data: JSON.stringify({
+        model: MODEL,
+        messages: [
+          { role: 'system', content: SYSTEM_PROMPT },
+          ...history,
+          { role: 'user', content: buildInput(text) },
+        ],
+      }),
+      timeout: 120000,
+      onload(response) {
+        let body = null;
+        try {
+          body = JSON.parse(response.responseText);
+        } catch (error) {
+          body = null;
+        }
+        if (response.status < 200 || response.status >= 300) {
+          const reason = body && body.error && body.error.message
+            ? body.error.message
+            : 'HTTP ' + response.status;
+          fail('DeepSeek error: ' + reason);
+          return;
+        }
+        const answer = body && body.choices && body.choices[0] && body.choices[0].message
+          ? body.choices[0].message.content
+          : '';
+        if (!answer || !answer.trim()) {
+          fail('DeepSeek returned an empty answer.');
+          return;
+        }
+        done(answer.trim());
+      },
+      onerror() {
+        fail('Could not reach DeepSeek.');
+      },
+      ontimeout() {
+        fail('DeepSeek took too long to answer.');
+      },
+    });
+  }
+
+  function ask() {
+    const text = question.value.trim();
+    if (!text || busy) {
+      return;
+    }
+    if (!API_KEY.trim()) {
+      append('error', 'Paste your DeepSeek API key into API_KEY at the top of the script.');
+      return;
+    }
+    question.value = '';
+    append('user', text);
+    const pending = append('pending', 'Thinking...');
+    setBusy(true);
+    request(text, (answer) => {
+      pending.className = 'msg';
+      pending.textContent = answer;
+      history.push(
+        { role: 'user', content: text },
+        { role: 'assistant', content: answer },
+      );
+      if (history.length > HISTORY_LIMIT) {
+        history.splice(0, history.length - HISTORY_LIMIT);
+      }
+      log.scrollTop = log.scrollHeight;
+      setBusy(false);
+    }, (message) => {
+      pending.className = 'msg error';
+      pending.textContent = message;
+      log.scrollTop = log.scrollHeight;
+      setBusy(false);
+    });
+  }
+
+  question.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      ask();
+    }
+  });
+  send.addEventListener('click', ask);
+
+  root.getElementById('clear').addEventListener('click', () => {
+    if (busy) {
+      return;
+    }
+    history.length = 0;
+    log.replaceChildren();
+  });
 
   const toggle = root.getElementById('toggle');
   toggle.addEventListener('click', () => {
