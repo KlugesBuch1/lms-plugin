@@ -22,6 +22,13 @@
   const HISTORY_LIMIT = 20;
   const CONTEXT_KEY = 'lms-ai-context';
   const MATERIAL_KEY = 'lms-ai-material';
+  const MAX_QUESTION = 12000;
+  const QUESTION_SELECTORS = [
+    '#ibook.itest .margin-form',
+    '#ibook-content.itest .margin-form',
+    '#ibook-content.question',
+    '#ibook-content.itest',
+  ];
   const SYSTEM_PROMPT = [
     'You are a focused study assistant inside LMS.at.',
     'Each request includes the question context and the test material the student pasted.',
@@ -102,6 +109,38 @@
         overflow-y: auto;
       }
       :host(.min) .body {
+        display: none;
+      }
+      .status {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+        padding: 6px 10px;
+        border-bottom: 1px solid #eee;
+        background: #fbfbfb;
+        color: #777;
+        font-size: 11px;
+      }
+      .status .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: #c2c2c2;
+      }
+      .status.active {
+        color: #9a6400;
+      }
+      .status.active .dot {
+        background: #e09b00;
+      }
+      .status.loaded {
+        color: #1f7a3c;
+      }
+      .status.loaded .dot {
+        background: #2e9e4f;
+        box-shadow: 0 0 0 2px rgba(46, 158, 79, 0.18);
+      }
+      :host(.min) .status {
         display: none;
       }
       .field {
@@ -196,10 +235,14 @@
         <button id="clear" type="button" title="Clear the conversation">Clear</button>
         <button id="toggle" type="button" title="Minimize" aria-label="Minimize">&ndash;</button>
       </div>
+      <div class="status" id="status">
+        <span class="dot"></span>
+        <span id="status-text">No active test</span>
+      </div>
       <div class="body">
         <label class="field">
           <span>Question context</span>
-          <textarea id="context" rows="2" placeholder="Paste the question or task here"></textarea>
+          <textarea id="context" rows="3" placeholder="Paste the question or task here"></textarea>
         </label>
         <label class="field">
           <span>Test material</span>
@@ -219,13 +262,19 @@
   const material = root.getElementById('material');
   const question = root.getElementById('question');
   const send = root.getElementById('send');
+  const statusBar = root.getElementById('status');
+  const statusText = root.getElementById('status-text');
 
   const history = [];
   let busy = false;
+  let manualContext = false;
 
   context.value = GM_getValue(CONTEXT_KEY, '');
   material.value = GM_getValue(MATERIAL_KEY, '');
-  context.addEventListener('input', () => GM_setValue(CONTEXT_KEY, context.value));
+  context.addEventListener('input', () => {
+    manualContext = true;
+    GM_setValue(CONTEXT_KEY, context.value);
+  });
   material.addEventListener('input', () => GM_setValue(MATERIAL_KEY, material.value));
 
   function append(kind, text) {
@@ -254,6 +303,75 @@
       '## Question',
       text,
     ].join('\n');
+  }
+
+  function setStatus(state) {
+    const labels = {
+      loaded: 'Question loaded',
+      active: 'Test active',
+      inactive: 'No active test',
+    };
+    statusBar.classList.toggle('loaded', state === 'loaded');
+    statusBar.classList.toggle('active', state === 'active');
+    statusText.textContent = labels[state];
+  }
+
+  function findTest() {
+    for (const selector of QUESTION_SELECTORS) {
+      const element = document.querySelector(selector);
+      if (element) {
+        return element;
+      }
+    }
+    const check = document.querySelector('#attempt_check');
+    if (check) {
+      return check.closest('#ibook-content, #content-shadow, form') || check.parentElement;
+    }
+    return null;
+  }
+
+  function readQuestion(element) {
+    const noise = element.querySelectorAll(
+      'script, style, noscript, button, input, select, textarea, .xolrn_question_nav, '
+      + '.test_question_info, .question-page-indicator, #question_points_info, .xoqt-result, .feedback',
+    );
+    const hidden = [];
+    for (const node of noise) {
+      hidden.push([node, node.style.display]);
+      node.style.display = 'none';
+    }
+    let text = '';
+    try {
+      text = element.innerText || element.textContent || '';
+    } finally {
+      for (const [node, display] of hidden) {
+        node.style.display = display;
+      }
+    }
+    return text
+      .replace(/[ \t]+\n/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim()
+      .slice(0, MAX_QUESTION);
+  }
+
+  function scan() {
+    const root = findTest();
+    if (!root) {
+      setStatus('inactive');
+      return;
+    }
+    const text = readQuestion(root);
+    if (text.length < 10) {
+      setStatus('active');
+      return;
+    }
+    setStatus('loaded');
+    if (manualContext || context.value === text) {
+      return;
+    }
+    context.value = text;
+    GM_setValue(CONTEXT_KEY, text);
   }
 
   function request(text, done, fail) {
@@ -361,4 +479,18 @@
     toggle.title = minimized ? 'Restore' : 'Minimize';
     toggle.setAttribute('aria-label', toggle.title);
   });
+
+  let scanTimer = 0;
+  function scheduleScan() {
+    clearTimeout(scanTimer);
+    scanTimer = setTimeout(scan, 400);
+  }
+
+  new MutationObserver(scheduleScan).observe(document.body || document.documentElement, {
+    childList: true,
+    subtree: true,
+  });
+  window.addEventListener('popstate', scheduleScan);
+  window.addEventListener('hashchange', scheduleScan);
+  scan();
 })();
