@@ -29,7 +29,9 @@
     '#ibook.itest .margin-form',
     '#ibook-content.itest .margin-form',
     '#ibook-content.question',
+    '#ibook.question',
     '#ibook-content.itest',
+    '#ibook.itest',
   ];
   const SYSTEM_PROMPT = [
     'You are a focused study assistant inside LMS.at.',
