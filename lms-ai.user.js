@@ -6,6 +6,8 @@
 // @match        *://lms.at/*
 // @match        *://*.lms.at/*
 // @grant        GM_xmlhttpRequest
+// @grant        GM_getValue
+// @grant        GM_setValue
 // @connect      api.deepseek.com
 // @run-at       document-idle
 // ==/UserScript==
@@ -17,6 +19,8 @@
   const MODEL = 'deepseek-flash';
   const API_URL = 'https://api.deepseek.com/chat/completions';
   const HISTORY_LIMIT = 20;
+  const CONTEXT_KEY = 'lms-ai-context';
+  const MATERIAL_KEY = 'lms-ai-material';
   const SYSTEM_PROMPT = [
     'You are a focused study assistant inside LMS.at.',
     'Each request includes the question context and the test material the student pasted.',
@@ -217,6 +221,11 @@
 
   const history = [];
   let busy = false;
+
+  context.value = GM_getValue(CONTEXT_KEY, '');
+  material.value = GM_getValue(MATERIAL_KEY, '');
+  context.addEventListener('input', () => GM_setValue(CONTEXT_KEY, context.value));
+  material.addEventListener('input', () => GM_setValue(MATERIAL_KEY, material.value));
 
   function append(kind, text) {
     const line = document.createElement('div');
