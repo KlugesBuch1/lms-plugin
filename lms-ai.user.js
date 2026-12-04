@@ -9,6 +9,7 @@
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @connect      api.deepseek.com
+// @require      https://cdn.jsdelivr.net/npm/mammoth@1.13.0/mammoth.browser.min.js
 // @run-at       document-idle
 // @noframes
 // ==/UserScript==
@@ -22,6 +23,7 @@
   const HISTORY_LIMIT = 20;
   const CONTEXT_KEY = 'lms-ai-context';
   const MATERIAL_KEY = 'lms-ai-material';
+  const MAX_FILE_BYTES = 10 * 1024 * 1024;
   const MAX_QUESTION = 12000;
   const QUESTION_SELECTORS = [
     '#ibook.itest .margin-form',
@@ -171,6 +173,28 @@
         outline: 2px solid rgba(240, 109, 0, 0.35);
         outline-offset: -1px;
       }
+      .files {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        margin: -2px 0 8px;
+      }
+      .add-files {
+        color: #f06d00;
+        font-size: 11px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .add-files:hover {
+        text-decoration: underline;
+      }
+      .add-files input {
+        display: none;
+      }
+      .file-note {
+        color: #888;
+        font-size: 11px;
+      }
       .log {
         display: flex;
         flex-direction: column;
@@ -248,6 +272,13 @@
           <span>Test material</span>
           <textarea id="material" rows="4" placeholder="Paste the notes, text or formulas you may use"></textarea>
         </label>
+        <div class="files">
+          <label class="add-files" title="Add .md, .txt or .docx">
+            Add files
+            <input id="files" type="file" multiple accept=".md,.markdown,.txt,.docx">
+          </label>
+          <span class="file-note" id="file-note"></span>
+        </div>
         <div class="log" id="log"></div>
         <div class="ask">
           <textarea id="question" rows="2" placeholder="Ask about it..."></textarea>
@@ -262,6 +293,8 @@
   const material = root.getElementById('material');
   const question = root.getElementById('question');
   const send = root.getElementById('send');
+  const fileInput = root.getElementById('files');
+  const fileNote = root.getElementById('file-note');
   const statusBar = root.getElementById('status');
   const statusText = root.getElementById('status-text');
 
@@ -373,6 +406,60 @@
     context.value = text;
     GM_setValue(CONTEXT_KEY, text);
   }
+
+  async function readFile(file) {
+    if (file.size > MAX_FILE_BYTES) {
+      throw new Error('file is too large');
+    }
+    const name = file.name.toLowerCase();
+    if (name.endsWith('.docx')) {
+      const reader = typeof mammoth !== 'undefined' ? mammoth : window.mammoth;
+      if (!reader) {
+        throw new Error('docx support did not load');
+      }
+      const result = await reader.extractRawText({ arrayBuffer: await file.arrayBuffer() });
+      return result.value || '';
+    }
+    if (!name.endsWith('.md') && !name.endsWith('.markdown') && !name.endsWith('.txt')) {
+      throw new Error('only md, txt and docx are supported');
+    }
+    return file.text();
+  }
+
+  async function addFiles(list) {
+    fileNote.textContent = 'Reading...';
+    const parts = [];
+    for (const file of list) {
+      try {
+        const text = (await readFile(file)).trim();
+        if (!text) {
+          throw new Error('file is empty');
+        }
+        parts.push('## ' + file.name + '\n' + text);
+      } catch (error) {
+        append('error', file.name + ': ' + error.message);
+      }
+    }
+    if (!parts.length) {
+      fileNote.textContent = '';
+      return;
+    }
+    const existing = material.value.trimEnd();
+    material.value = existing ? existing + '\n\n' + parts.join('\n\n') : parts.join('\n\n');
+    material.dispatchEvent(new Event('input'));
+    fileNote.textContent = parts.length === 1 ? '1 file added' : parts.length + ' files added';
+    setTimeout(() => {
+      fileNote.textContent = '';
+    }, 4000);
+  }
+
+  fileInput.addEventListener('change', () => {
+    const picked = Array.from(fileInput.files || []);
+    fileInput.value = '';
+    if (picked.length) {
+      addFiles(picked);
+    }
+  });
 
   function request(text, done, fail) {
     GM_xmlhttpRequest({
