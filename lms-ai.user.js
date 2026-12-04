@@ -10,6 +10,7 @@
 // @grant        GM_setValue
 // @connect      api.deepseek.com
 // @run-at       document-idle
+// @noframes
 // ==/UserScript==
 
 (function () {
