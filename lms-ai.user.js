@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LMS AI
 // @namespace    https://lms.at
-// @version      1.0.0
+// @version      1.2.0
 // @description  A small DeepSeek window with the question context and the test material.
 // @match        *://lms.at/*
 // @match        *://*.lms.at/*
@@ -20,7 +20,10 @@
   const API_KEY = '';
   const MODEL = 'deepseek-flash';
   const API_URL = 'https://api.deepseek.com/chat/completions';
+  const DEFAULT_QUESTION = 'Answer the question in the question context. '
+    + 'Use the test material and answer in the question\'s language.';
   const HISTORY_LIMIT = 20;
+  const SHORTCUT_LABEL = 'Shift+H';
   const CONTEXT_KEY = 'lms-ai-context';
   const MATERIAL_KEY = 'lms-ai-material';
   const MAX_FILE_BYTES = 10 * 1024 * 1024;
@@ -48,6 +51,7 @@
 
   const host = document.createElement('div');
   host.id = HOST_ID;
+  host.className = 'hidden';
   (document.body || document.documentElement).appendChild(host);
 
   const root = host.attachShadow({ mode: 'open' });
@@ -67,8 +71,8 @@
         line-height: 1.45;
         color: #1f1f1f;
       }
-      :host(.min) {
-        width: 200px;
+      :host(.hidden) {
+        display: none;
       }
       * {
         box-sizing: border-box;
@@ -95,6 +99,14 @@
       .spacer {
         flex: 1;
       }
+      .shortcut {
+        padding: 1px 4px;
+        border: 1px solid rgba(255, 255, 255, 0.45);
+        border-radius: 4px;
+        font-size: 10px;
+        letter-spacing: 0.02em;
+        opacity: 0.85;
+      }
       .head button {
         padding: 2px 6px;
         border: 0;
@@ -111,9 +123,6 @@
         max-height: calc(100vh - 120px);
         padding: 10px;
         overflow-y: auto;
-      }
-      :host(.min) .body {
-        display: none;
       }
       .status {
         display: flex;
@@ -143,9 +152,6 @@
       .status.loaded .dot {
         background: #2e9e4f;
         box-shadow: 0 0 0 2px rgba(46, 158, 79, 0.18);
-      }
-      :host(.min) .status {
-        display: none;
       }
       .field {
         display: block;
@@ -257,9 +263,9 @@
     <div class="panel">
       <div class="head">
         <span class="name">AI</span>
+        <span class="shortcut" title="Hide or show this window">${SHORTCUT_LABEL}</span>
         <span class="spacer"></span>
         <button id="clear" type="button" title="Clear the conversation">Clear</button>
-        <button id="toggle" type="button" title="Minimize" aria-label="Minimize">&ndash;</button>
       </div>
       <div class="status" id="status">
         <span class="dot"></span>
@@ -283,7 +289,7 @@
         </div>
         <div class="log" id="log"></div>
         <div class="ask">
-          <textarea id="question" rows="2" placeholder="Ask about it..."></textarea>
+          <textarea id="question" rows="2" placeholder="Ask a follow-up (optional)"></textarea>
           <button id="send" type="button" title="Send (Enter)">Send</button>
         </div>
       </div>
@@ -473,6 +479,7 @@
       },
       data: JSON.stringify({
         model: MODEL,
+        thinking: { type: 'disabled' },
         messages: [
           { role: 'system', content: SYSTEM_PROMPT },
           ...history,
@@ -513,8 +520,8 @@
   }
 
   function ask() {
-    const text = question.value.trim();
-    if (!text || busy) {
+    const text = question.value.trim() || DEFAULT_QUESTION;
+    if (busy) {
       return;
     }
     if (!API_KEY.trim()) {
@@ -561,13 +568,24 @@
     log.replaceChildren();
   });
 
-  const toggle = root.getElementById('toggle');
-  toggle.addEventListener('click', () => {
-    const minimized = host.classList.toggle('min');
-    toggle.textContent = minimized ? '+' : '\u2013';
-    toggle.title = minimized ? 'Restore' : 'Minimize';
-    toggle.setAttribute('aria-label', toggle.title);
-  });
+  window.addEventListener('keydown', (event) => {
+    const target = event.composedPath()[0];
+    if (
+      event.repeat
+      || !event.shiftKey
+      || event.ctrlKey
+      || event.altKey
+      || event.metaKey
+      || (event.key.toLowerCase() !== 'h' && event.code !== 'KeyH')
+      || (target instanceof Element
+        && (target.isContentEditable || target.closest('input, textarea, select')))
+    ) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    host.classList.toggle('hidden');
+  }, true);
 
   let scanTimer = 0;
   function scheduleScan() {
